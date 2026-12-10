@@ -1,3 +1,36 @@
 language: java
-jdk:
-  - openjdk8
+dist: jammy
+
+# Upstream's config is only `jdk: openjdk8` with Travis' default `./gradlew assemble` / `./gradlew check`.
+# That cannot run this build: the Gradle 9.1.0 wrapper needs JDK 17+ to start, and prov's java25 source set
+# compiles with options.release = 25, so the build has to run on JDK 25 (upstream ci/test.sh uses openjdk_25).
+# BC_JDK8..25 stay unset, as in upstream's plain `test` tasks; they only gate the extra per-JDK prov legs.
+# The :core/:prov AllTest* suites take ~55 min on one host, so they are split across jobs to stay inside
+# Travis' 50-minute job limit. Together the jobs run every AllTest* suite of core, prov, util and pkix.
+env:
+  global:
+    - SEAL_JDK=$HOME/jdk-25.0.1+8
+    - BC_TEST_DATA_HOME=$TRAVIS_BUILD_DIR/../bc-test-data
+  jobs:
+    - SEAL_LEG=core-pqc-main TEST_TASKS=":core:test --tests org.bouncycastle.pqc.crypto.test.AllTests"
+    - SEAL_LEG=core-pqc-a TEST_TASKS=":core:test --tests org.bouncycastle.pqc.crypto.test.AllTestsSnova --tests org.bouncycastle.pqc.crypto.test.AllTestsHawk --tests org.bouncycastle.pqc.crypto.test.AllTestsXMSS --tests org.bouncycastle.pqc.crypto.test.AllTestsCMCE"
+    - SEAL_LEG=core-pqc-b TEST_TASKS=":core:test --tests org.bouncycastle.pqc.crypto.test.AllTestsQRUOV --tests org.bouncycastle.pqc.crypto.test.AllTestsSLHDSA --tests org.bouncycastle.pqc.crypto.test.AllTestsMQOM --tests org.bouncycastle.pqc.crypto.test.AllTestsFaest --tests org.bouncycastle.pqc.math.* --tests org.bouncycastle.pqc.crypto.lms.* --tests org.bouncycastle.pqc.crypto.mayo.* --tests org.bouncycastle.pqc.crypto.faest.* --tests org.bouncycastle.pqc.crypto.hqc.*"
+    - SEAL_LEG=core TEST_TASKS=":core:test -PexcludeTests=org.bouncycastle.pqc.*"
+    - SEAL_LEG=prov-pqc TEST_TASKS=":prov:test --tests org.bouncycastle.pqc.*"
+    - SEAL_LEG=prov TEST_TASKS=":prov:test -PexcludeTests=org.bouncycastle.pqc.*"
+    - SEAL_LEG=util-pkix TEST_TASKS=":util:test :pkix:test"
+
+before_install:
+  - curl -fsSL https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.1%2B8/OpenJDK25U-jdk_x64_linux_hotspot_25.0.1_8.tar.gz | tar xz -C $HOME
+  - curl -fsSL https://codeload.github.com/bcgit/bc-test-data/tar.gz/refs/tags/r1rv85 | tar xz -C $TRAVIS_BUILD_DIR/..
+  - mv $TRAVIS_BUILD_DIR/../bc-test-data-r1rv85 $TRAVIS_BUILD_DIR/../bc-test-data
+  - export JAVA_HOME=$SEAL_JDK
+  - export PATH=$JAVA_HOME/bin:$PATH
+  - export JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF8
+  - java -version
+
+install: true
+
+script:
+  - ./gradlew --no-daemon --console=plain -s --init-script ci/seal-init.gradle $TEST_TASKS
+  - sh ci/seal-test-report.sh "$SEAL_LEG"
